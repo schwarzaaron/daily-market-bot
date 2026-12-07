@@ -1,11 +1,11 @@
 """Daily market brief to WhatsApp.
 
 Collects prices (Yahoo), Bitcoin data (CoinGecko), news (Finnhub + RSS),
-has Claude write a short brief and sends it as an approved WhatsApp template
+has an OpenAI model write a short brief and sends it as an approved WhatsApp template
 through the Meta WhatsApp Cloud API.
 
 Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_TO, WHATSAPP_TEMPLATE (optional),
-     ANTHROPIC_API_KEY, FINNHUB_KEY (optional)
+     OPENAI_API_KEY, OPENAI_MODEL (optional), FINNHUB_KEY (optional)
 Run: python bot.py            -> build and send
      python bot.py --dry-run  -> build and print only
 """
@@ -17,10 +17,10 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
-import anthropic
 import feedparser
 import requests
 import yfinance as yf
+from openai import OpenAI
 
 # ---------- what to watch ----------
 WATCHLIST = {
@@ -60,7 +60,7 @@ RSS_FEEDS = {
 }
 MIN_MOVER_CAP = 10e9  # only companies worth $10B+ count as "top movers"
 TZ = ZoneInfo("Asia/Makassar")  # Bali
-MODEL = "claude-opus-5-5"
+MODEL = "gpt-6.2-sol"  # OpenAI model; override with OPENAI_MODEL
 GRAPH_VERSION = "v26.0"
 HTTP = requests.Session()
 HTTP.headers["User-Agent"] = "daily-market-bot/1.0"
@@ -222,6 +222,7 @@ def last_close_date(prices):
 
 # ---------- WhatsApp template ----------
 # Must match the approved template exactly (see setup_template.py).
+TEMPLATE_NAME = "market_brief_daily"
 TEMPLATE_HEADER = "Market brief {{1}}"
 TEMPLATE_BODY = (
     "*Indices:* {{1}}\n\n"
@@ -232,7 +233,7 @@ TEMPLATE_BODY = (
     "*What happened:* {{6}}\n\n"
     "*What's moving markets:* {{7}}\n\n"
     "*Watch next:* {{8}}\n\n"
-    "Prices are from the last close; the summary is written by Claude."
+    "Prices are from the last close; the summary is AI-written."
 )
 TEMPLATE_FOOTER = "Info only, not investment advice."
 BODY_LIMIT = 1024
@@ -244,7 +245,7 @@ def render(template, values):
     return template
 
 
-# ---------- Claude ----------
+# ---------- AI summary ----------
 SYSTEM = """You write a short daily market brief that is sent to one person by WhatsApp.
 The reader follows tech stocks (especially Nvidia, ASML and AI chips), Anthropic, Bitcoin,
 and the broad market (S&P 500, Nasdaq, DAX, oil, interest rates).
@@ -271,25 +272,14 @@ def write_brief(prices_text, news, today, close_date, limit):
         f"Today is {today:%A %d %B %Y} (Bali time). Stock prices are the last close ({close}).\n\n"
         f"PRICES\n{prices_text}\n\nHEADLINES\n{news_text or '(none)'}"
     )
-    client = anthropic.Anthropic()
-    messages = [{"role": "user", "content": user}]
-    for _ in range(5):  # resume the server-side web search loop on pause_turn
-        resp = client.beta.messages.create(
-            model=MODEL,
-            max_tokens=16000,
-            system=SYSTEM.replace("{limit}", str(limit)),
-            messages=messages,
-            output_config={"effort": "medium"},
-            tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 5}],
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
-        if resp.stop_reason != "pause_turn":
-            break
-        messages = [messages[0], {"role": "assistant", "content": resp.content}]
-    if resp.stop_reason == "refusal":
-        raise RuntimeError(f"Claude declined: {resp.stop_details}")
-    text = "".join(b.text for b in resp.content if b.type == "text")
+    resp = OpenAI().responses.create(
+        model=os.environ.get("OPENAI_MODEL", MODEL),
+        instructions=SYSTEM.replace("{limit}", str(limit)),
+        input=user,
+        tools=[{"type": "web_search"}],
+        reasoning={"effort": "medium"},
+    )
+    text = resp.output_text or ""
     parts = {}
     for key in ("HAPPENED", "MOVING", "WATCH"):
         m = re.search(rf"{key}:\s*(.+?)(?=\n\s*(?:HAPPENED|MOVING|WATCH):|\Z)", text, re.S)
@@ -308,7 +298,7 @@ def send_whatsapp(header_value, body_values):
             "to": re.sub(r"\D", "", os.environ["WHATSAPP_TO"]),
             "type": "template",
             "template": {
-                "name": os.environ.get("WHATSAPP_TEMPLATE", "daily_market_brief"),
+                "name": os.environ.get("WHATSAPP_TEMPLATE", TEMPLATE_NAME),
                 "language": {"code": "en"},
                 "components": [
                     {"type": "header", "parameters": [{"type": "text", "text": header_value}]},

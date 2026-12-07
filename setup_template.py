@@ -12,9 +12,9 @@ import sys
 
 import requests
 
-from bot import GRAPH_VERSION, TEMPLATE_BODY, TEMPLATE_FOOTER, TEMPLATE_HEADER
+from bot import GRAPH_VERSION, TEMPLATE_BODY, TEMPLATE_FOOTER, TEMPLATE_HEADER, TEMPLATE_NAME
 
-NAME = os.environ.get("WHATSAPP_TEMPLATE", "daily_market_brief")
+NAME = os.environ.get("WHATSAPP_TEMPLATE", TEMPLATE_NAME)
 URL = f"https://graph.facebook.com/{GRAPH_VERSION}/{os.environ['WHATSAPP_WABA_ID']}/message_templates"
 AUTH = {"Authorization": f"Bearer {os.environ['WHATSAPP_TOKEN']}"}
 
