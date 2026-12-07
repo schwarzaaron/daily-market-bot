@@ -1,10 +1,10 @@
 """Daily market brief to WhatsApp.
 
 Collects prices (Yahoo), Bitcoin data (CoinGecko), news (Finnhub + RSS),
-has an OpenAI model write a short brief and sends it as an approved WhatsApp template
-through the Meta WhatsApp Cloud API.
+has an OpenAI model write a short market analysis and sends both as two approved
+WhatsApp templates (numbers first, then the analysis) through the Meta WhatsApp Cloud API.
 
-Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_TO, WHATSAPP_TEMPLATE (optional),
+Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_TO,
      OPENAI_API_KEY, OPENAI_MODEL (optional), FINNHUB_KEY (optional)
 Run: python bot.py            -> build and send
      python bot.py --dry-run  -> build and print only
@@ -227,23 +227,36 @@ def last_close_date(prices):
     return max(dates) if dates else None
 
 
-# ---------- WhatsApp template ----------
-# Must match the approved template exactly (see setup_template.py).
-TEMPLATE_NAME = "market_brief_daily"
-TEMPLATE_HEADER = "Market brief {{1}}"
-TEMPLATE_BODY = (
-    "*Indices:* {{1}}\n\n"
-    "*Tech:* {{2}}\n\n"
-    "*Macro:* {{3}}\n\n"
-    "*Bitcoin:* {{4}}\n\n"
-    "*Top US movers:* {{5}}\n\n"
-    "*What happened:* {{6}}\n\n"
-    "*What's moving markets:* {{7}}\n\n"
-    "*Watch next:* {{8}}\n\n"
-    "Prices are from the last close; the summary is AI-written."
-)
-TEMPLATE_FOOTER = "Info only, not investment advice."
+# ---------- WhatsApp templates ----------
+# Each must match its approved template exactly (see setup_template.py).
+FOOTER = "Info only, not investment advice."
 BODY_LIMIT = 1024
+TEMPLATES = {
+    "numbers": {
+        "name": "market_numbers_daily",
+        "header": "Markets {{1}}",
+        "body": (
+            "📈 *Indices:* {{1}}\n\n"
+            "🌍 *Macro:* {{2}}\n\n"
+            "💻 *Tech & AI:* {{3}}\n\n"
+            "₿ *Bitcoin:* {{4}}\n\n"
+            "🚀 *Top US movers:* {{5}}\n\n"
+            "Prices are from the last close. The analysis follows in the next message."
+        ),
+    },
+    "analysis": {
+        "name": "market_analysis_daily",
+        "header": "Market analysis {{1}}",
+        "body": (
+            "🧭 *Why markets move:* {{1}}\n\n"
+            "🤖 *Mood on AI:* {{2}}\n\n"
+            "🔄 *What changed lately:* {{3}}\n\n"
+            "⚠️ *What could turn it:* {{4}}\n\n"
+            "🔭 *Outlook:* {{5}}\n\n"
+            "AI-written from today's news and web search."
+        ),
+    },
+}
 
 
 def render(template, values):
@@ -252,27 +265,36 @@ def render(template, values):
     return template
 
 
-# ---------- AI summary ----------
-SYSTEM = """You write a short daily market brief that is sent to one person by WhatsApp.
-The reader follows tech stocks (especially Nvidia, ASML and AI chips), Anthropic, Bitcoin,
-and the broad market (S&P 500, Nasdaq, DAX, oil, interest rates).
+def room_per_value(body, fixed_values, n_free):
+    """Characters left for each free value so the rendered body stays under the limit."""
+    used = len(render(body, fixed_values + [""] * n_free))
+    return (BODY_LIMIT - 15 - used) // n_free
 
-Reply with exactly three lines and nothing else:
-HAPPENED: the biggest moves of the last session and the reason behind them.
-MOVING: the stories and narratives driving sentiment right now (e.g. rate expectations, AI spending,
-chip export rules, oil supply, crypto fears such as quantum computing risks to Bitcoin) and in which
-direction they push prices.
-WATCH: dated upcoming events (Fed/ECB meetings, CPI, big earnings) and why they matter.
+
+# ---------- AI analysis ----------
+ANALYSIS_KEYS = ("WHY", "AI", "CHANGED", "TURN", "OUTLOOK")
+SYSTEM = """You are a market analyst writing a short daily analysis for one person, sent by WhatsApp.
+The reader follows the broad market (S&P 500, Nasdaq, DAX, rates, oil), tech and AI stocks
+(Nvidia, ASML, TSMC, Broadcom, AMD, the big platforms, Anthropic) and Bitcoin.
+They want analysis, not a list of what went up or down: reasons, context, and what it means.
+
+Reply with exactly five lines and nothing else:
+WHY: why markets are moving the way they are right now: the main drivers and the reasoning behind them (no price list).
+AI: the mood on AI: hype vs. doubts, capex plans, chip demand, valuations, notable views from investors or companies.
+CHANGED: what changed over the last days and weeks (economic data, Fed/ECB, earnings, policy, news) and how that shifted the picture.
+TURN: what would have to happen for the current direction to turn, and which signs to look for.
+OUTLOOK: what to watch next, with dates (data releases, central bank meetings, big earnings) and why each matters.
 
 Rules:
-- Each line at most {limit} characters, plain sentences, no line breaks, no links, no markdown.
+- Each line at most {limit} characters, in English, plain sentences, no line breaks, no links, no markdown.
+- Ground everything in the provided data, headlines and your web search of today's news. Give reasons.
+  Never invent facts, numbers, quotes or dates; if you can't back something up, leave it out.
 - Information only. Never give buy/sell/hold advice, price targets or tell the reader what to do with money.
-  Describe how events tend to affect markets in neutral terms ("could weigh on chip stocks").
-- Only state facts you found in the provided data or in web search results; skip anything you cannot back up.
-- Use web search to check what is driving markets today and to fill gaps (keep it to a few searches)."""
+  Describe effects neutrally ("could weigh on chip stocks").
+- Use web search to check what is driving markets today and what analysts are saying (a few searches)."""
 
 
-def write_brief(prices_text, news, today, close_date, limit):
+def write_analysis(prices_text, news, today, close_date, limit):
     news_text = "\n".join(f"[{src}] {title}" + (f" - {summ}" if summ else "") for src, title, summ in news)
     close = f"{close_date:%A %d %B}" if close_date else "unknown"
     user = (
@@ -287,15 +309,18 @@ def write_brief(prices_text, news, today, close_date, limit):
         reasoning={"effort": "medium"},
     )
     text = resp.output_text or ""
-    parts = {}
-    for key in ("HAPPENED", "MOVING", "WATCH"):
-        m = re.search(rf"{key}:\s*(.+?)(?=\n\s*(?:HAPPENED|MOVING|WATCH):|\Z)", text, re.S)
-        parts[key] = m.group(1).strip() if m else ""
-    return [parts["HAPPENED"], parts["MOVING"], parts["WATCH"]]
+    keys = "|".join(ANALYSIS_KEYS)
+    parts = []
+    for key in ANALYSIS_KEYS:
+        m = re.search(rf"(?:^|\n)\s*{key}:\s*(.+?)(?=\n\s*(?:{keys}):|\Z)", text, re.S)
+        parts.append(m.group(1).strip() if m else "")
+    if not any(parts):
+        raise RuntimeError(f"analysis not in the expected format: {text[:300]}")
+    return parts
 
 
-def send_whatsapp(header_value, body_values):
-    """Send the approved template via the Meta WhatsApp Cloud API."""
+def send_whatsapp(template, header_value, body_values):
+    """Send one approved template via the Meta WhatsApp Cloud API."""
     phone_id = os.environ["WHATSAPP_PHONE_NUMBER_ID"]
     r = HTTP.post(
         f"https://graph.facebook.com/{GRAPH_VERSION}/{phone_id}/messages",
@@ -305,7 +330,7 @@ def send_whatsapp(header_value, body_values):
             "to": re.sub(r"\D", "", os.environ["WHATSAPP_TO"]),
             "type": "template",
             "template": {
-                "name": os.environ.get("WHATSAPP_TEMPLATE", TEMPLATE_NAME),
+                "name": template["name"],
                 "language": {"code": "en"},
                 "components": [
                     {"type": "header", "parameters": [{"type": "text", "text": header_value}]},
@@ -316,8 +341,16 @@ def send_whatsapp(header_value, body_values):
         timeout=60,
     )
     if r.status_code != 200:
-        raise RuntimeError(f"WhatsApp send failed ({r.status_code}): {r.text[:500]}")
-    log(f"sent: {r.json().get('messages', [{}])[0].get('id')}")
+        raise RuntimeError(f"WhatsApp send failed ({template['name']}, {r.status_code}): {r.text[:500]}")
+    log(f"sent {template['name']}: {r.json().get('messages', [{}])[0].get('id')}")
+
+
+def preview(template, header_value, body_values):
+    body = render(template["body"], body_values)
+    print(f"===== {template['name']} ({len(body)}/{BODY_LIMIT} chars) =====")
+    print(render(template["header"], [header_value]) + "\n\n" + body + "\n\n" + FOOTER + "\n")
+    if len(body) > BODY_LIMIT:
+        raise RuntimeError(f"{template['name']} body too long")
 
 
 def main():
@@ -328,30 +361,32 @@ def main():
     movers = get_movers()
     close_date = last_close_date(prices)
     news = get_finnhub_news() + get_rss_news()
-
-    price_values = [one_line(v, 200) for v in price_vars(prices, btc, movers)]
-    static_len = len(render(TEMPLATE_BODY, [""] * 8))
-    room = BODY_LIMIT - 10 - static_len - sum(len(v) for v in price_values)
-    per_line = max(60, room // 3)
-
-    try:
-        brief = write_brief("\n".join(price_values), news, today, close_date, per_line - 10)
-    except Exception as e:
-        log(f"brief failed, sending numbers only: {e}")
-        brief = ["(summary unavailable today)"] * 3
-    body_values = price_values + [one_line(b, per_line) for b in brief]
     header_value = f"{today:%a %d %b}"
+    log(f"{len(news)} headlines")
 
-    preview = "\n\n".join(
-        [render(TEMPLATE_HEADER, [header_value]), render(TEMPLATE_BODY, body_values), TEMPLATE_FOOTER]
-    )
-    print(preview)
-    body_len = len(render(TEMPLATE_BODY, body_values))
-    log(f"\n(body {body_len}/{BODY_LIMIT} chars, {len(news)} headlines)")
-    if body_len > BODY_LIMIT:
-        raise RuntimeError("body too long for the template")
+    # 1) numbers: indices, macro, tech & AI, bitcoin, movers
+    indices, tech, macro, bitcoin, movers_line = price_vars(prices, btc, movers)
+    numbers = [one_line(v, 220) for v in (indices, macro, tech, bitcoin, movers_line)]
+    preview(TEMPLATES["numbers"], header_value, numbers)
+
+    # 2) analysis: five parts, each sized to fit the body
+    limit = room_per_value(TEMPLATES["analysis"]["body"], [], 5)
+    analysis_error = None
+    try:
+        parts = write_analysis("\n".join(numbers), news, today, close_date, limit - 15)
+        analysis = [one_line(p or "-", limit) for p in parts]
+        preview(TEMPLATES["analysis"], header_value, analysis)
+    except Exception as e:
+        analysis, analysis_error = None, e
+        log(f"analysis failed, sending numbers only: {e}")
+
     if not dry:
-        send_whatsapp(header_value, body_values)
+        send_whatsapp(TEMPLATES["numbers"], header_value, numbers)
+        if analysis:
+            time.sleep(3)  # keep the order: numbers first
+            send_whatsapp(TEMPLATES["analysis"], header_value, analysis)
+    if analysis_error:
+        raise SystemExit(f"analysis failed: {analysis_error}")
 
 
 if __name__ == "__main__":
