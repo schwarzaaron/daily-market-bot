@@ -286,12 +286,19 @@ TURN: what would have to happen for the current direction to turn, and which sig
 OUTLOOK: what to watch next, with dates (data releases, central bank meetings, big earnings) and why each matters.
 
 Rules:
-- Each line at most {limit} characters, in English, plain sentences, no line breaks, no links, no markdown.
+- Each line 2 sentences, at most {limit} characters, in English, plain text, no line breaks, no links, no source names in brackets, no markdown.
 - Ground everything in the provided data, headlines and your web search of today's news. Give reasons.
   Never invent facts, numbers, quotes or dates; if you can't back something up, leave it out.
 - Information only. Never give buy/sell/hold advice, price targets or tell the reader what to do with money.
   Describe effects neutrally ("could weigh on chip stocks").
 - Use web search to check what is driving markets today and what analysts are saying (a few searches)."""
+
+
+def strip_citations(text):
+    """Drop the source links web search adds, e.g. ([reuters.com](https://...)), so they don't eat the length."""
+    text = re.sub(r"\(?\[[^\]]*\]\([^)]*\)\)?", "", text)
+    text = re.sub(r"https?://\S+", "", text)
+    return re.sub(r"[ \t]+([.,;:])", r"\1", text)
 
 
 def write_analysis(prices_text, news, today, close_date, limit):
@@ -308,7 +315,7 @@ def write_analysis(prices_text, news, today, close_date, limit):
         tools=[{"type": "web_search"}],
         reasoning={"effort": "medium"},
     )
-    text = resp.output_text or ""
+    text = strip_citations(resp.output_text or "")
     keys = "|".join(ANALYSIS_KEYS)
     parts = []
     for key in ANALYSIS_KEYS:
