@@ -74,12 +74,15 @@ def log(msg):
 def get_prices():
     """{group: [(name, last, pct, date)]} from Yahoo daily closes."""
     tickers = [t for g in WATCHLIST.values() for t in g]
-    closes = yf.download(tickers, period="10d", interval="1d", progress=False, auto_adjust=True)["Close"]
+    closes = yf.download(tickers, period="10d", interval="1d", progress=False, auto_adjust=True, threads=False)["Close"]
     out = {}
     for group, items in WATCHLIST.items():
         rows = []
         for t, name in items.items():
             s = closes[t].dropna() if t in closes else []
+            if len(s) < 2:  # retry one ticker on its own (Yahoo sometimes drops one in a batch)
+                time.sleep(1)
+                s = yf.Ticker(t).history(period="10d", interval="1d", auto_adjust=True)["Close"].dropna()
             if len(s) < 2:
                 log(f"no data for {t}")
                 continue
