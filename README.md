@@ -1,6 +1,6 @@
 # Daily market brief → WhatsApp
 
-A small personal bot: every morning at ~10:00 Bali time it sends one WhatsApp message with
+A small personal bot: every morning at ~9:00 Bali time it sends one WhatsApp message with
 
 - 📈 indices (S&P 500, Nasdaq 100, DAX, Euro Stoxx 50)
 - 💻 big tech & AI chips (Nvidia, ASML, TSMC, Broadcom, AMD, Microsoft, Apple, Alphabet, Amazon, Meta)
@@ -25,6 +25,15 @@ GitHub Actions (cron, daily)
 
 Edit `WATCHLIST`, `NEWS_SYMBOLS` and `RSS_FEEDS` at the top of `bot.py` to change what it covers.
 Change the time in `.github/workflows/daily.yml` (cron is in UTC).
+
+## Moving to another time zone
+
+1. In `bot.py`, change `TIMEZONE` (e.g. `"Europe/Berlin"`) and `PLACE` (e.g. `"Berlin"`) at the top.
+2. In `.github/workflows/daily.yml`, set the cron in **UTC**: 9:00 local − UTC offset − 20 min head start.
+   Example Berlin: winter (UTC+1) → `40 7 * * *`, summer (UTC+2) → `40 6 * * *`.
+3. In Europe the cron has to change again at the summer/winter time switch (GitHub cron knows only UTC).
+
+Easiest: tell Claude "I'm in Berlin now" and it makes these changes.
 
 ## Setup
 

@@ -2,7 +2,7 @@ name: Daily market brief
 
 on:
   schedule:
-    - cron: "50 1 * * *" # 01:50 UTC = 09:50 Bali; GitHub often starts a few minutes late, so it lands ~10:00
+    - cron: "40 0 * * *" # 00:40 UTC = 8:40 Bali → arrives ≈ 9:00 (GitHub often starts a few minutes late)
   workflow_dispatch: {} # "Run workflow" button for tests
 
 permissions:

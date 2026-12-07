@@ -22,6 +22,10 @@ import requests
 import yfinance as yf
 from openai import OpenAI
 
+# ---------- where you are (change these two when you move; also the cron in .github/workflows/daily.yml) ----------
+TIMEZONE = "Asia/Makassar"
+PLACE = "Bali"
+
 # ---------- what to watch ----------
 WATCHLIST = {
     "Indices": {
@@ -59,7 +63,7 @@ RSS_FEEDS = {
     "Cointelegraph": "https://cointelegraph.com/rss/tag/bitcoin",
 }
 MIN_MOVER_CAP = 10e9  # only companies worth $10B+ count as "top movers"
-TZ = ZoneInfo("Asia/Makassar")  # Bali
+TZ = ZoneInfo(TIMEZONE)
 MODEL = "gpt-6.2-sol"  # OpenAI model; override with OPENAI_MODEL
 GRAPH_VERSION = "v26.0"
 HTTP = requests.Session()
@@ -272,7 +276,7 @@ def write_brief(prices_text, news, today, close_date, limit):
     news_text = "\n".join(f"[{src}] {title}" + (f" - {summ}" if summ else "") for src, title, summ in news)
     close = f"{close_date:%A %d %B}" if close_date else "unknown"
     user = (
-        f"Today is {today:%A %d %B %Y} (Bali time). Stock prices are the last close ({close}).\n\n"
+        f"Today is {today:%A %d %B %Y} ({PLACE} time). Stock prices are the last close ({close}).\n\n"
         f"PRICES\n{prices_text}\n\nHEADLINES\n{news_text or '(none)'}"
     )
     resp = OpenAI().responses.create(
