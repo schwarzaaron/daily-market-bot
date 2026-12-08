@@ -9,6 +9,10 @@ on:
         description: "Only print the messages in the log, send nothing"
         type: boolean
         default: false
+      diagnose:
+        description: "Send 3 test messages (text, hello_world, market template) to find delivery problems"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # keep-alive commit below
@@ -24,7 +28,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python bot.py ${{ inputs.dry_run && '--dry-run' || '' }}
+      - run: python bot.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.diagnose && '--diagnose' || '' }}
         env:
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
@@ -34,7 +38,7 @@ jobs:
       # GitHub turns off schedules in public repos after 60 days without repository activity.
       # A commit counts as activity, so push an empty one when the last commit is 45+ days old.
       - name: Keep schedule alive
-        if: always() && !inputs.dry_run
+        if: always() && !inputs.dry_run && !inputs.diagnose
         run: |
           age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
           if [ "$age" -gt $(( 45 * 86400 )) ]; then

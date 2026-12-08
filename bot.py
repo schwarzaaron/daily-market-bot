@@ -388,6 +388,32 @@ def send_whatsapp(template, header_value, body_values):
     log(f"sent {template['name']}: {r.json().get('messages', [{}])[0].get('id')}")
 
 
+def diagnose():
+    """Send 3 test messages to see which kind gets through: free text, hello_world, the market template."""
+    phone_id = os.environ["WHATSAPP_PHONE_NUMBER_ID"]
+    to = re.sub(r"\D", "", os.environ["WHATSAPP_TO"])
+    tests = [
+        ("1 free text (needs your 'hi' in the last 24 h)", {"type": "text", "text": {"body": "Test 1/3: plain text from the market bot"}}),
+        ("2 hello_world (Meta sample, utility)", {"type": "template", "template": {"name": "hello_world", "language": {"code": "en_US"}}}),
+    ]
+    for label, msg in tests:
+        r = HTTP.post(
+            f"https://graph.facebook.com/{GRAPH_VERSION}/{phone_id}/messages",
+            headers={"Authorization": f"Bearer {os.environ['WHATSAPP_TOKEN']}"},
+            json={"messaging_product": "whatsapp", "to": to, **msg},
+            timeout=60,
+        )
+        log(f"{label}: {r.status_code} {r.text[:300]}")
+        time.sleep(3)
+    today = dt.datetime.now(TZ)
+    values = ["Test 3/3"] + ["-"] * 7
+    try:
+        send_whatsapp(OLD_TEMPLATE, f"{today:%a %d %b}", values)
+        log("3 market template (marketing): accepted")
+    except Exception as e:
+        log(f"3 market template (marketing): {e}")
+
+
 def preview(template, header_value, body_values):
     body = render(template["body"], body_values)
     print(f"===== {template['name']} ({len(body)}/{BODY_LIMIT} chars) =====")
@@ -397,6 +423,8 @@ def preview(template, header_value, body_values):
 
 
 def main():
+    if "--diagnose" in sys.argv:
+        return diagnose()
     dry = "--dry-run" in sys.argv
     today = dt.datetime.now(TZ)
     prices = get_prices()
