@@ -195,6 +195,19 @@ def one_line(text, limit):
     return text[: limit - 1].rsplit(" ", 1)[0] + "…"
 
 
+def fit(text, limit):
+    """Shorten to whole sentences when possible, else cut at a word."""
+    text = one_line(text, 10_000)
+    if len(text) <= limit:
+        return text
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if len(out) + len(sentence) + 1 > limit:
+            break
+        out = f"{out} {sentence}".strip()
+    return out or one_line(text, limit)
+
+
 def price_vars(prices, btc, movers):
     """Five single-line values for the template: indices, tech, macro, bitcoin, movers."""
 
@@ -257,6 +270,27 @@ TEMPLATES = {
         ),
     },
 }
+# Fallback while the pair above waits for Meta's approval: the older, already active
+# single-message template (8 values: 5 number lines + 3 short analysis lines).
+OLD_TEMPLATE = {
+    "name": "market_brief_daily",
+    "header": "Market brief {{1}}",
+    "body": (
+        "*Indices:* {{1}}\n\n"
+        "*Tech:* {{2}}\n\n"
+        "*Macro:* {{3}}\n\n"
+        "*Bitcoin:* {{4}}\n\n"
+        "*Top US movers:* {{5}}\n\n"
+        "*What happened:* {{6}}\n\n"
+        "*What's moving markets:* {{7}}\n\n"
+        "*Watch next:* {{8}}\n\n"
+        "Prices are from the last close; the summary is AI-written."
+    ),
+}
+
+
+class TemplateNotReady(Exception):
+    """Meta says the template doesn't exist (yet) for this language, e.g. still in review."""
 
 
 def render(template, values):
@@ -347,6 +381,8 @@ def send_whatsapp(template, header_value, body_values):
         },
         timeout=60,
     )
+    if r.status_code != 200 and '"code":132001' in r.text.replace(" ", ""):
+        raise TemplateNotReady(template["name"])
     if r.status_code != 200:
         raise RuntimeError(f"WhatsApp send failed ({template['name']}, {r.status_code}): {r.text[:500]}")
     log(f"sent {template['name']}: {r.json().get('messages', [{}])[0].get('id')}")
@@ -387,11 +423,25 @@ def main():
         analysis, analysis_error = None, e
         log(f"analysis failed, sending numbers only: {e}")
 
-    if not dry:
-        send_whatsapp(TEMPLATES["numbers"], header_value, numbers)
-        if analysis:
-            time.sleep(3)  # keep the order: numbers first
-            send_whatsapp(TEMPLATES["analysis"], header_value, analysis)
+    # fallback values for the old single template: numbers in its order + 3 condensed analysis lines
+    old_numbers = [one_line(v, 220) for v in (indices, tech, macro, bitcoin, movers_line)]
+    old_limit = room_per_value(OLD_TEMPLATE["body"], old_numbers, 3)
+    old_text = [fit(analysis[i], old_limit) for i in (0, 1, 4)] if analysis else ["(analysis unavailable today)"] * 3
+    old_values = old_numbers + old_text
+
+    if dry:
+        preview(OLD_TEMPLATE, header_value, old_values)
+    else:
+        try:
+            send_whatsapp(TEMPLATES["numbers"], header_value, numbers)
+            if analysis:
+                time.sleep(3)  # keep the order: numbers first
+                send_whatsapp(TEMPLATES["analysis"], header_value, analysis)
+            log("path: new two-message templates")
+        except TemplateNotReady as e:
+            log(f"path: fallback to {OLD_TEMPLATE['name']} ({e} not approved yet)")
+            preview(OLD_TEMPLATE, header_value, old_values)
+            send_whatsapp(OLD_TEMPLATE, header_value, old_values)
     if analysis_error:
         raise SystemExit(f"analysis failed: {analysis_error}")
 
